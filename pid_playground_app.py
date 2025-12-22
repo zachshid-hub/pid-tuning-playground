@@ -4,7 +4,7 @@ import matplotlib.pyplot as plt
 
 
 # ============================================================
-# Closed-loop simulation
+# Closed-loop simulation (NO transport delay)
 # ============================================================
 
 def simulate_closed_loop(
@@ -16,25 +16,24 @@ def simulate_closed_loop(
     den,
     disturbance_gain=0.0,
     disturbance_start=5.0,
-    delay=0.0,
     duration=20.0,
     dt=0.01
 ):
     """
     Simulate a closed-loop PID control of a 2nd-order plant
-    with a step disturbance and transport delay.
+    with a step disturbance. NO transport delay.
 
     Plant (in deviation variables):
-        den2*y'' + den1*y' + den0*y = K_process * u_eff_delayed
+        den2*y'' + den1*y' + den0*y = K_process * u_eff
 
     where:
         y      = PV - SP
         u_eff  = u + d(t)
-        u_eff_delayed = u_eff(t - delay)
-        K_process = num0   (we ignore num1, num2)
+        K_process = num0   (we ignore num1, num2 for now)
 
-    Disturbance: step at disturbance_start
-    Delay: implemented with discrete-time buffer
+    Disturbance (step):
+        d(t) = 0                        for t < disturbance_start
+             = disturbance_gain         for t >= disturbance_start
     """
 
     num2, num1, num0 = num
@@ -55,13 +54,6 @@ def simulate_closed_loop(
     integral = 0.0
     prev_error = 0.0
 
-    # Delay buffer
-    n_delay = int(round(delay / dt))
-    if n_delay > 0:
-        u_buffer = [0.0] * n_delay
-    else:
-        u_buffer = []
-
     pv_list = []
     sp_list = []
 
@@ -76,23 +68,13 @@ def simulate_closed_loop(
 
         u = Kp * error + Ki * integral + Kd * derivative
 
-        # Disturbance
-        if tk_ >= disturbance_start:
-            d = disturbance_gain
-        else:
-            d = 0.0
+        # Disturbance: step at disturbance_start
+        d = disturbance_gain if tk_ >= disturbance_start else 0.0
 
         u_eff = u + d
 
-        # Apply delay
-        if n_delay > 0:
-            u_buffer.append(u_eff)
-            u_eff_delayed = u_buffer.pop(0)
-        else:
-            u_eff_delayed = u_eff
-
         # Plant dynamics
-        y_ddot = (K_process * u_eff_delayed - den1 * y_dot - den0 * y) / den2
+        y_ddot = (K_process * u_eff - den1 * y_dot - den0 * y) / den2
 
         y_dot += y_ddot * dt
         y += y_dot * dt
@@ -107,19 +89,14 @@ def simulate_closed_loop(
 # Streamlit app
 # ============================================================
 
-st.set_page_config(
-    page_title="PID Tuning Playground",
-    layout="wide"
-)
+st.set_page_config(page_title="PID Tuning Playground", layout="wide")
 
 st.title("PID Tuning Playground")
 st.markdown(
     """
-Interactive sandbox for playing with PID control, process dynamics, 
-dead time, and disturbances.
+Interactive sandbox for playing with PID control, process dynamics, and disturbances.
 
-**Tip:** Start with a simple second-order process and moderate PID gains, 
-then increase the delay or disturbance to see how the loop behaves.
+**Note:** Transport delay was intentionally removed to keep the playground simple and focused.
 """
 )
 
@@ -135,7 +112,8 @@ Ki = st.sidebar.number_input("Ki", value=0.1, step=0.05)
 Kd = st.sidebar.number_input("Kd", value=0.0, step=0.05)
 
 st.sidebar.header("Process model G(s)")
-st.sidebar.markdown(r"$G(s) = \dfrac{num_2 s^2 + num_1 s + num_0}{den_2 s^2 + den_1 s + den_0}$")
+st.sidebar.markdown(r"$G(s) \approx \dfrac{K}{den_2 s^2 + den_1 s + den_0}$")
+st.sidebar.caption("Currently, num1 and num2 are placeholders. num0 acts as the process gain (K).")
 
 col_num1, col_num2 = st.sidebar.columns(2)
 with col_num1:
@@ -147,8 +125,7 @@ with col_num2:
     den1 = st.number_input("den1", value=1.0)
     den0 = st.number_input("den0", value=1.0)
 
-st.sidebar.header("Dynamics")
-delay = st.sidebar.number_input("Transport delay [s]", value=0.0, min_value=0.0, step=0.1)
+st.sidebar.header("Simulation settings")
 duration = st.sidebar.number_input("Simulation duration [s]", value=20.0, min_value=1.0, step=1.0)
 dt = st.sidebar.number_input("Time step dt [s]", value=0.01, min_value=0.001, step=0.005, format="%.3f")
 
@@ -169,7 +146,6 @@ if run_sim:
         den=den,
         disturbance_gain=disturbance_gain,
         disturbance_start=disturbance_time,
-        delay=delay,
         duration=duration,
         dt=dt
     )
@@ -182,14 +158,13 @@ if run_sim:
     ax.set_title("Closed-loop Response")
     ax.grid(True)
     ax.legend()
-
     st.pyplot(fig)
 
     # simple metrics
     st.subheader("Quick metrics (rough)")
     steady_state = pv_curve[-1]
-    overshoot = np.max(pv_curve) - sp
-    error_final = sp - steady_state
+    overshoot = float(np.max(pv_curve) - sp)
+    error_final = float(sp - steady_state)
 
     col_m1, col_m2, col_m3 = st.columns(3)
     col_m1.metric("Final PV", f"{steady_state:.3f}")
